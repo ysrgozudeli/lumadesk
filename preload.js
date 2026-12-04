@@ -22,5 +22,6 @@ contextBridge.exposeInMainWorld('lumadesk', {
 
   // Events from main process
   onFileChanged: (callback) => ipcRenderer.on('file-changed', (_e, filePath) => callback(filePath)),
+  onMenuAction: (callback) => ipcRenderer.on('menu-action', (_e, action) => callback(action)),
   onTreeChanged: (callback) => ipcRenderer.on('tree-changed', (_e, tree) => callback(tree)),
 });

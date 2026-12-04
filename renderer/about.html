@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src file: data:; script-src 'unsafe-inline'">
+<title>About LumaDesk</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.5 'Segoe UI', system-ui, sans-serif; color: #1f2937; background: #fff;
+         display: flex; flex-direction: column; align-items: center; padding: 28px 28px 20px; user-select: none; }
+  img { width: 84px; height: 84px; border-radius: 18px; box-shadow: 0 6px 18px rgba(37,99,235,.25); }
+  h1 { margin: 14px 0 0; font-size: 22px; letter-spacing: -.01em; }
+  .tag { color: #6b7280; margin-top: 2px; }
+  .ver { margin-top: 10px; padding: 3px 12px; border-radius: 999px; background: #eff6ff; color: #1d4ed8; font-weight: 600; font-size: 12px; }
+  table { margin: 18px 0 14px; width: 100%; border-collapse: collapse; font-size: 12px; }
+  td { padding: 5px 0; border-top: 1px solid #f3f4f6; }
+  td:first-child { color: #6b7280; width: 38%; }
+  td:last-child { text-align: right; font-variant-numeric: tabular-nums; user-select: text; }
+  .links { display: flex; gap: 16px; margin-top: 2px; }
+  a { color: #2563eb; text-decoration: none; cursor: pointer; } a:hover { text-decoration: underline; }
+  .copy { margin-top: auto; padding-top: 16px; color: #9ca3af; font-size: 11px; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #111827; color: #f3f4f6; } td { border-color: #1f2937; }
+    .ver { background: #1e3a8a; color: #bfdbfe; } a { color: #60a5fa; }
+  }
+</style>
+</head>
+<body>
+  <img id="icon" alt="">
+  <h1>LumaDesk</h1>
+  <div class="tag">Markdown preview, editing &amp; export</div>
+  <div class="ver" id="ver"></div>
+  <table id="info"></table>
+  <div class="links">
+    <a data-url="https://peerluma.com">peerluma.com</a>
+    <a data-url="https://github.com/ysrgozudeli/lumadesk/releases">Release notes</a>
+  </div>
+  <div class="copy" id="copy"></div>
+<script>
+  const q = new URLSearchParams(location.search);
+  document.getElementById('icon').src = q.get('icon');
+  document.getElementById('ver').textContent = 'Version ' + q.get('version');
+  document.getElementById('copy').textContent = '© ' + new Date().getFullYear() + ' Peerluma. All rights reserved.';
+  const rows = [['Electron', q.get('electron')], ['Chromium', q.get('chrome')], ['Node.js', q.get('node')],
+                ['Platform', q.get('platform')]];
+  document.getElementById('info').innerHTML = rows.map(([k, v]) => '<tr><td>' + k + '</td><td>' + v + '</td></tr>').join('');
+  document.querySelectorAll('a[data-url]').forEach((a) => a.addEventListener('click', () => window.open(a.dataset.url)));
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') window.close(); });
+</script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 {
   "name": "lumadesk",
-  "version": "1.5.4",
+  "version": "1.5.5",
   "description": "Markdown preview and Word export desktop app",
   "author": "Peerluma",
   "main": "main.js",
@@ -36,6 +36,7 @@
       "main.js",
       "preload.js",
       "renderer/**",
+      "assets/**",
       "lib/**",
       "node_modules/**",
       "!node_modules/electron/**",

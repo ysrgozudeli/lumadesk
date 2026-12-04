@@ -1144,7 +1144,6 @@ function closePlayground() {
 }
 
 playgroundInput.addEventListener('input', schedulePlaygroundRender);
-$('#btn-mermaid-playground').addEventListener('click', openPlayground);
 $('#playground-close').addEventListener('click', closePlayground);
 $('#playground-zoom-in').addEventListener('click', () => {
   pgScale = Math.min(pgScale * 1.3, 8);
@@ -2675,3 +2674,21 @@ document.addEventListener('keydown', (e) => {
     if (!btnPresent.disabled) openPresent();
   }
 });
+
+// ---- Native menu actions (see buildMenu in main.js) ----
+const MENU_ACTIONS = {
+  'open-folder': () => openFolder(),
+  'open-file': () => openSingleFile(),
+  'save': () => { if (editorState.active) saveEditorFile(); },
+  'edit': () => { if (!btnEdit.disabled) btnEdit.click(); },
+  'export-word': () => { if (!btnExportWord.disabled) btnExportWord.click(); },
+  'export-ppt': () => { if (!btnExportPpt.disabled) btnExportPpt.click(); },
+  'export-pdf': () => { if (!btnExportPdf.disabled) btnExportPdf.click(); },
+  'find': () => openSearch(),
+  'search-folder': () => { if (folderSearchInput.offsetParent) folderSearchInput.focus(); else statusText.textContent = 'Open a folder to search its files'; },
+  'back': () => { if (btnBack.offsetParent) btnBack.click(); },
+  'present': () => { if (!btnPresent.disabled) openPresent(); },
+  'playground': () => openPlayground(),
+  'filter': () => btnFilter.click(),
+};
+window.lumadesk.onMenuAction((action) => { const fn = MENU_ACTIONS[action]; if (fn) fn(); });

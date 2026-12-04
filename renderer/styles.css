@@ -74,7 +74,56 @@ body {
 .toolbar-left, .toolbar-right {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
+}
+
+/* Group dividers and the Export cluster */
+.tb-sep {
+  width: 1px;
+  height: 20px;
+  margin: 0 6px;
+  background: var(--border);
+}
+
+.export-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-hover);
+  -webkit-app-region: no-drag;
+}
+
+.export-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  user-select: none;
+}
+
+#toolbar button.icon-only {
+  padding: 6px 8px;
+}
+
+/* Edit is the primary action while reading */
+#toolbar #btn-edit:not(.active):not(:disabled) {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+#toolbar #btn-edit:not(.active):not(:disabled):hover {
+  background: var(--primary);
+  color: #fff;
+  border-color: var(--primary);
+}
+
+#toolbar button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
 }
 
 .folder-label {

@@ -1,10 +1,12 @@
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const chokidar = require('chokidar');
 const { exportToWord } = require('./lib/wordExport');
 
 let mainWindow;
+let aboutWindow;
+let checkForUpdatesManually = null;
 let watcher;
 let currentRootDir = null;
 let fileExtensions = ['.md', '.txt'];
@@ -102,10 +104,108 @@ function setupAutoUpdate() {
       detail: 'Restart to update, or it will install the next time you close the app.',
     }).then((r) => { if (r.response === 0) autoUpdater.quitAndInstall(); });
   });
+  checkForUpdatesManually = () => {
+    const once = (ev, fn) => autoUpdater.once(ev, fn);
+    once('update-not-available', () => dialog.showMessageBox(mainWindow, {
+      type: 'info', message: 'You are up to date', detail: `LumaDesk ${app.getVersion()} is the latest version.` }));
+    once('error', (err) => dialog.showMessageBox(mainWindow, {
+      type: 'warning', message: 'Could not check for updates', detail: String(err && err.message || err) }));
+    autoUpdater.checkForUpdates().catch(() => {});
+  };
   autoUpdater.checkForUpdates().catch((e) => console.error('Update check failed:', e.message));
 }
 
-app.whenReady().then(() => { createWindow(); setupAutoUpdate(); });
+function showAbout() {
+  if (aboutWindow && !aboutWindow.isDestroyed()) { aboutWindow.focus(); return; }
+  aboutWindow = new BrowserWindow({
+    width: 380, height: 460, resizable: false, minimizable: false, maximizable: false,
+    parent: mainWindow, modal: false, autoHideMenuBar: true, title: 'About LumaDesk', show: false,
+    icon: path.join(__dirname, 'assets', 'icon.png'),
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  aboutWindow.setMenu(null);
+  const iconUrl = require('url').pathToFileURL(path.join(__dirname, 'assets', 'icon.png')).href;
+  aboutWindow.loadFile(path.join(__dirname, 'renderer', 'about.html'), {
+    query: {
+      version: app.getVersion(), electron: process.versions.electron, chrome: process.versions.chrome,
+      node: process.versions.node, platform: `${process.platform} ${process.arch}`, icon: iconUrl,
+    },
+  });
+  aboutWindow.once('ready-to-show', () => aboutWindow.show());
+  aboutWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https:/i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  aboutWindow.webContents.on('will-navigate', (e) => e.preventDefault());
+}
+
+function buildMenu() {
+  const isMac = process.platform === 'darwin';
+  const help = [
+    { label: 'LumaDesk Website', click: () => shell.openExternal('https://peerluma.com') },
+    { label: 'Release Notes', click: () => shell.openExternal('https://github.com/ysrgozudeli/lumadesk/releases') },
+    { label: 'Report an Issue', click: () => shell.openExternal('https://github.com/ysrgozudeli/lumadesk/issues') },
+    { type: 'separator' },
+    { label: 'Check for Updates…', click: () => {
+        if (checkForUpdatesManually) checkForUpdatesManually();
+        else dialog.showMessageBox(mainWindow, { type: 'info', message: 'Updates are checked only in the installed app.' });
+      } },
+    { label: 'About LumaDesk', click: showAbout },
+  ];
+  // Items forward an action id to the renderer, which already owns the logic
+  // (and the disabled states) for every command. Accelerators are display-only
+  // (registerAccelerator:false) because the renderer handles those keys itself.
+  const act = (label, action, accelerator) => ({
+    label, accelerator, registerAccelerator: false,
+    click: () => { if (mainWindow) mainWindow.webContents.send('menu-action', action); },
+  });
+  const template = [
+    ...(isMac ? [{ label: app.name, submenu: [{ label: 'About LumaDesk', click: showAbout }, { type: 'separator' }, { role: 'quit' }] }] : []),
+    { label: 'File', submenu: [
+      act('Open Folder…', 'open-folder', 'CmdOrCtrl+O'),
+      act('Open File…', 'open-file', 'CmdOrCtrl+Shift+O'),
+      { type: 'separator' },
+      act('Save', 'save', 'CmdOrCtrl+S'),
+      { type: 'separator' },
+      { label: 'Export', submenu: [
+        act('Word (.docx)', 'export-word', 'CmdOrCtrl+E'),
+        act('PowerPoint (.pptx)', 'export-ppt'),
+        act('PDF', 'export-pdf', 'CmdOrCtrl+P'),
+      ] },
+      { type: 'separator' },
+      isMac ? { role: 'close' } : { role: 'quit' },
+    ] },
+    { label: 'Edit', submenu: [
+      act('Edit Document', 'edit', 'CmdOrCtrl+Shift+E'),
+      { type: 'separator' },
+      { role: 'undo' }, { role: 'redo' },
+      { type: 'separator' },
+      { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' },
+      { type: 'separator' },
+      act('Find in Document', 'find', 'CmdOrCtrl+F'),
+      act('Search Folder', 'search-folder'),
+    ] },
+    { label: 'View', submenu: [
+      act('Back', 'back', 'Alt+Left'),
+      act('Present', 'present', 'CmdOrCtrl+Shift+Enter'),
+      act('File Type Filter…', 'filter'),
+      { type: 'separator' },
+      { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'resetZoom' },
+      { type: 'separator' },
+      { role: 'togglefullscreen' },
+      { type: 'separator' },
+      { role: 'reload' }, { role: 'toggleDevTools' },
+    ] },
+    { label: 'Tools', submenu: [
+      act('Mermaid Playground', 'playground', 'CmdOrCtrl+M'),
+    ] },
+    { role: 'windowMenu' },
+    { role: 'help', submenu: help },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+app.whenReady().then(() => { buildMenu(); createWindow(); setupAutoUpdate(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 
