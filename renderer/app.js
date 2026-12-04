@@ -279,10 +279,18 @@ initMermaid();
 let currentTree = [];
 let currentFilePath = null;
 let currentContent = '';
+let currentReadOnly = false;
+
+function readOnlyBanner() {
+  const el = document.createElement('div');
+  el.className = 'readonly-banner';
+  el.textContent = 'Word document · read-only view';
+  return el;
+}
 let currentTitle = '';
 
 // ---- Navigation history (documents + embedded web pages) ----
-// Each entry is { kind: 'file', path } or { kind: 'web', url }.
+// Each entry is { kind: 'file', path }.
 const navBackStack = [];
 let currentView = null;          // the location currently shown
 let suppressHistoryPush = false; // set while restoring from Back
@@ -304,9 +312,6 @@ const statusFile = $('#status-file');
 const sidebar = $('#sidebar');
 const resizeHandle = $('#resize-handle');
 const btnBack = $('#btn-back');
-const webPane = $('#web-pane');
-const webView = $('#web-view');
-const webUrlLabel = $('#web-url');
 
 // ---- Open Folder ----
 async function openFolder() {
@@ -319,7 +324,9 @@ async function openFolder() {
   // Folder mode: enable the sidebar file/content search.
   clearFolderSearch();
   $('#sidebar-search-wrap').style.display = 'block';
-  statusText.textContent = `Opened: ${result.path}`;
+  statusText.textContent = result.truncated
+    ? `Opened: ${result.path} — very large folder, showing the first files only`
+    : `Opened: ${result.path}`;
 
   // Auto-select first file
   const firstFile = findFirstFile(result.tree);
@@ -399,104 +406,74 @@ btnOpenFile.addEventListener('click', openSingleFile);
 btnOpenFileEmpty.addEventListener('click', openSingleFile);
 
 // ---- File Tree ----
-function renderTree(tree, depth = 0) {
-  if (depth === 0) fileTreeEl.innerHTML = '';
-  const container = depth === 0 ? fileTreeEl : document.createDocumentFragment();
+const TREE_ICONS = {
+  chevron: '<svg class="chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>',
+  folder: '<svg class="icon-folder" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
+  folderOpen: '<svg class="icon-folder-open" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M5 19h14.5a1.5 1.5 0 0 0 1.45-1.1l1.6-6A1.5 1.5 0 0 0 21.1 10H8.6a1.5 1.5 0 0 0-1.45 1.1L5 19z"/><path d="M5 19a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4l2 3h7a2 2 0 0 1 2 2v2"/></svg>',
+  md: '<svg class="tree-file-icon icon-md" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M6 15V9l3 3.5L12 9v6"/><path d="M16 9v6m0 0-2-2m2 2 2-2"/></svg>',
+  txt: '<svg class="tree-file-icon icon-txt" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/></svg>',
+  docx: '<svg class="tree-file-icon icon-docx" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M8 12.5l1.5 5 1.5-4 1.5 4 1.5-5"/></svg>',
+};
+
+function fileIconFor(fileName) {
+  const ext = (fileName.match(/\.([^.]+)$/) || [])[1];
+  switch ((ext || '').toLowerCase()) {
+    case 'md': case 'markdown': return TREE_ICONS.md;
+    case 'docx': return TREE_ICONS.docx;
+    default: return TREE_ICONS.txt;
+  }
+}
+
+function countFiles(items) {
+  let n = 0;
+  for (const it of items) n += it.type === 'folder' ? countFiles(it.children || []) : 1;
+  return n;
+}
+
+// Builds the whole tree with one recursive function; indentation comes from the
+// --depth CSS variable, so nesting depth is unlimited.
+function renderTree(tree, depth = 0, parent = fileTreeEl) {
+  if (parent === fileTreeEl && depth === 0) fileTreeEl.innerHTML = '';
 
   for (const item of tree) {
     if (item.type === 'folder') {
       const folder = document.createElement('div');
-      folder.className = `tree-folder depth-${depth}`;
+      folder.className = 'tree-folder';
+      folder.style.setProperty('--depth', depth);
 
       const header = document.createElement('div');
       header.className = 'tree-folder-header';
-      header.innerHTML = `
-        <svg class="chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
-        <span>${item.name}</span>
-      `;
-      header.addEventListener('click', () => {
-        header.classList.toggle('collapsed');
-        children.classList.toggle('collapsed');
-      });
+      header.title = item.name;
+      header.innerHTML = TREE_ICONS.chevron + TREE_ICONS.folder + TREE_ICONS.folderOpen +
+        '<span class="tree-label"></span><span class="tree-count"></span>';
+      header.querySelector('.tree-label').textContent = item.name;
+      header.querySelector('.tree-count').textContent = countFiles(item.children || []);
 
-      const children = document.createElement('div');
-      children.className = 'tree-folder-children';
-
-      folder.appendChild(header);
-      folder.appendChild(children);
-
-      // Render children into the children container
-      for (const child of item.children) {
-        if (child.type === 'folder') {
-          const subContainer = document.createElement('div');
-          subContainer.className = `tree-folder depth-${depth + 1}`;
-          const subHeader = document.createElement('div');
-          subHeader.className = 'tree-folder-header';
-          subHeader.innerHTML = `
-            <svg class="chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
-            <span>${child.name}</span>
-          `;
-          const subChildren = document.createElement('div');
-          subChildren.className = 'tree-folder-children';
-          subHeader.addEventListener('click', () => {
-            subHeader.classList.toggle('collapsed');
-            subChildren.classList.toggle('collapsed');
-          });
-          renderFilesInto(subChildren, child.children, depth + 2);
-          subContainer.appendChild(subHeader);
-          subContainer.appendChild(subChildren);
-          children.appendChild(subContainer);
-        } else {
-          renderFileItem(children, child, depth + 1);
-        }
-      }
-
-      container.appendChild(folder);
-    } else {
-      renderFileItem(container, item, depth);
-    }
-  }
-
-  if (depth === 0 && container !== fileTreeEl) {
-    fileTreeEl.appendChild(container);
-  }
-}
-
-function renderFilesInto(container, items, depth) {
-  for (const item of items) {
-    if (item.type === 'folder') {
-      const folder = document.createElement('div');
-      folder.className = `tree-folder depth-${depth}`;
-      const header = document.createElement('div');
-      header.className = 'tree-folder-header';
-      header.innerHTML = `
-        <svg class="chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
-        <span>${item.name}</span>
-      `;
       const children = document.createElement('div');
       children.className = 'tree-folder-children';
       header.addEventListener('click', () => {
         header.classList.toggle('collapsed');
         children.classList.toggle('collapsed');
       });
-      renderFilesInto(children, item.children, depth + 1);
+
       folder.appendChild(header);
       folder.appendChild(children);
-      container.appendChild(folder);
+      parent.appendChild(folder);
+      renderTree(item.children || [], depth + 1, children);
     } else {
-      renderFileItem(container, item, depth);
+      renderFileItem(parent, item, depth);
     }
   }
 }
 
 function renderFileItem(container, item, depth) {
   const fileEl = document.createElement('div');
-  fileEl.className = `tree-file depth-${depth}`;
+  fileEl.className = 'tree-file';
+  fileEl.style.setProperty('--depth', depth);
   fileEl.dataset.path = item.path;
-  fileEl.innerHTML = `
-    <svg class="tree-file-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-    <span>${item.name}</span>
-  `;
+  fileEl.title = item.rawName || item.name;
+  fileEl.innerHTML = fileIconFor(item.rawName || item.path) + '<span class="tree-label"></span>';
+  fileEl.querySelector('.tree-label').textContent = item.name;
   fileEl.addEventListener('click', () => selectFile(item.path));
   fileEl.addEventListener('contextmenu', (e) => {
     e.preventDefault();
@@ -531,7 +508,6 @@ async function selectFile(filePath) {
   }
 
   // Leaving any embedded web page — show the document view.
-  showDocMode();
 
   // Update active state in tree
   document.querySelectorAll('.tree-file.active').forEach(el => el.classList.remove('active'));
@@ -548,9 +524,11 @@ async function selectFile(filePath) {
   currentContent = result.content;
   currentTitle = result.fileName;
   currentView = { kind: 'file', path: filePath };
+  currentReadOnly = !!result.readOnly;
 
-  const html = await window.lumadesk.renderMarkdown(result.content);
+  const html = currentReadOnly ? result.html : await window.lumadesk.renderMarkdown(result.content);
   previewEl.innerHTML = html;
+  if (currentReadOnly) previewEl.prepend(readOnlyBanner());
   previewEl.style.display = 'block';
   emptyState.style.display = 'none';
 
@@ -562,11 +540,13 @@ async function selectFile(filePath) {
   await renderSvgBlocks();
   await renderMermaidBlocks();
 
-  btnExportWord.disabled = false;
+  // Word documents are view-only: they have no Markdown source to edit,
+  // re-export or turn into slides. PDF export still works from the rendered view.
+  btnExportWord.disabled = currentReadOnly;
   btnExportPdf.disabled = false;
-  btnExportPpt.disabled = false;
-  btnPresent.disabled = false;
-  btnEdit.disabled = false;
+  btnExportPpt.disabled = currentReadOnly;
+  btnPresent.disabled = currentReadOnly;
+  btnEdit.disabled = currentReadOnly;
   statusFile.textContent = filePath.split(/[/\\]/).pop();
   statusText.textContent = 'Ready';
 
@@ -717,8 +697,9 @@ window.lumadesk.onFileChanged(async (filePath) => {
     const result = await window.lumadesk.readFile(filePath);
     if (!result.error) {
       currentContent = result.content;
-      const html = await window.lumadesk.renderMarkdown(result.content);
+      const html = result.readOnly ? result.html : await window.lumadesk.renderMarkdown(result.content);
       previewEl.innerHTML = html;
+      if (result.readOnly) previewEl.prepend(readOnlyBanner());
       await resolveImages();
       await renderSvgBlocks();
       await renderMermaidBlocks();
@@ -922,58 +903,15 @@ function pushHistory(entry) {
   updateBackButton();
 }
 
-// Toggle the preview-container between document view and embedded web view.
-function showDocMode() {
-  if (webPane.style.display !== 'none') {
-    webPane.style.display = 'none';
-    webView.src = 'about:blank'; // stop the page / free resources
-  }
-}
-
-function showWebMode(url) {
-  if (searchBar.style.display !== 'none') closeSearch();
-  emptyState.style.display = 'none';
-  webUrlLabel.textContent = url;
-  webPane.style.display = 'flex';
-  if (webView.getAttribute('src') !== url) webView.setAttribute('src', url);
-  // Export/edit actions operate on the current document, not a web page.
-  setDocActionsEnabled(false);
-}
-
-function setDocActionsEnabled(on) {
-  [btnExportWord, btnExportPdf, btnExportPpt, btnPresent, btnEdit].forEach((b) => {
-    if (b) b.disabled = !on;
-  });
-}
-
-// Open an external page inside the app (recorded in history).
-function navigateToWeb(url) {
-  if (currentView) pushHistory(currentView);
-  currentView = { kind: 'web', url };
-  showWebMode(url);
-}
-
 async function goBack() {
-  // Prefer the embedded page's own history before leaving it.
-  if (currentView && currentView.kind === 'web') {
-    try {
-      if (webView.canGoBack && webView.canGoBack()) { webView.goBack(); return; }
-    } catch { /* webview not ready */ }
-  }
   const entry = navBackStack.pop();
   updateBackButton();
   if (!entry) return;
-  if (entry.kind === 'web') {
-    currentView = entry;
-    showWebMode(entry.url);
-  } else {
-    suppressHistoryPush = true;
-    try {
-      await selectFile(entry.path);
-      setDocActionsEnabled(true);
-    } finally {
-      suppressHistoryPush = false;
-    }
+  suppressHistoryPush = true;
+  try {
+    await selectFile(entry.path);
+  } finally {
+    suppressHistoryPush = false;
   }
 }
 
@@ -987,27 +925,7 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-// Keep the web bar's URL label in sync as the embedded page navigates.
-webView.addEventListener('did-navigate', (e) => {
-  if (currentView && currentView.kind === 'web' && e.url) {
-    currentView.url = e.url;
-    webUrlLabel.textContent = e.url;
-  }
-});
-webView.addEventListener('did-navigate-in-page', (e) => {
-  if (e.isMainFrame && currentView && currentView.kind === 'web' && e.url) {
-    currentView.url = e.url;
-    webUrlLabel.textContent = e.url;
-  }
-});
-
-$('#web-open-browser').addEventListener('click', () => {
-  if (currentView && currentView.kind === 'web') {
-    window.lumadesk.openExternal(currentView.url);
-  }
-});
-
-// All link clicks in the preview: anchors scroll, web links open in-app,
+// All link clicks in the preview: anchors scroll, web links open in the window,
 // other-file links open that document, and mailto:/tel: go to the OS.
 previewEl.addEventListener('click', async (e) => {
   const link = e.target.closest('a[href]');
@@ -1243,8 +1161,10 @@ btnFilterApply.addEventListener('click', async () => {
   if (exts.length === 0) return;
   filterLabel.textContent = exts.join(' ');
   filterPopover.style.display = 'none';
-  await window.lumadesk.setExtensions(exts);
-  statusText.textContent = `Filter: ${exts.join(' ')}`;
+  const filtered = await window.lumadesk.setExtensions(exts);
+  statusText.textContent = filtered && filtered.truncated
+    ? `Filter: ${exts.join(' ')} — very large folder, showing the first files only`
+    : `Filter: ${exts.join(' ')}`;
 });
 
 filterInput.addEventListener('keydown', (e) => {

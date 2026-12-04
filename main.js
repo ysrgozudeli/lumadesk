@@ -1,12 +1,17 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const chokidar = require('chokidar');
 const { exportToWord } = require('./lib/wordExport');
+const { LIMITS, skipDir } = require('./lib/limits');
+const { loadDocument } = require('./lib/documents');
+const { renderMarkdown } = require('./lib/markdown');
+const { scanTree, searchFolder } = require('./lib/fileScanner');
+const { setupAutoUpdate } = require('./lib/updater');
+const { createAppShell } = require('./lib/appShell');
 
 let mainWindow;
-let aboutWindow;
-let checkForUpdatesManually = null;
+let updater = null;
 let watcher;
 let currentRootDir = null;
 let fileExtensions = ['.md', '.txt'];
@@ -20,7 +25,6 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      webviewTag: true,
     },
   });
 
@@ -77,135 +81,17 @@ function createWindow() {
   }
 }
 
-// ---- Auto update (GitHub Releases via electron-updater) ----
-// Installed builds download in the background and offer a restart. The portable
-// .exe can't replace itself, so it only points the user at the release page.
-function setupAutoUpdate() {
-  if (!app.isPackaged) return;
-  const { autoUpdater } = require('electron-updater');
-  const portable = !!process.env.PORTABLE_EXECUTABLE_FILE;
-  autoUpdater.autoDownload = !portable;
-  autoUpdater.autoInstallOnAppQuit = !portable;
-  autoUpdater.on('error', (err) => console.error('Auto-update error:', err && err.message));
-  autoUpdater.on('update-available', (info) => {
-    if (!portable) return;
-    dialog.showMessageBox(mainWindow, {
-      type: 'info', buttons: ['Download', 'Later'], defaultId: 0, cancelId: 1,
-      message: `LumaDesk ${info.version} is available`,
-      detail: 'The portable version cannot update itself. Download the new version?',
-    }).then((r) => {
-      if (r.response === 0) shell.openExternal('https://github.com/ysrgozudeli/lumadesk/releases/latest');
-    });
-  });
-  autoUpdater.on('update-downloaded', (info) => {
-    dialog.showMessageBox(mainWindow, {
-      type: 'info', buttons: ['Restart now', 'Later'], defaultId: 0, cancelId: 1,
-      message: `LumaDesk ${info.version} is ready to install`,
-      detail: 'Restart to update, or it will install the next time you close the app.',
-    }).then((r) => { if (r.response === 0) autoUpdater.quitAndInstall(); });
-  });
-  checkForUpdatesManually = () => {
-    const once = (ev, fn) => autoUpdater.once(ev, fn);
-    once('update-not-available', () => dialog.showMessageBox(mainWindow, {
-      type: 'info', message: 'You are up to date', detail: `LumaDesk ${app.getVersion()} is the latest version.` }));
-    once('error', (err) => dialog.showMessageBox(mainWindow, {
-      type: 'warning', message: 'Could not check for updates', detail: String(err && err.message || err) }));
-    autoUpdater.checkForUpdates().catch(() => {});
-  };
-  autoUpdater.checkForUpdates().catch((e) => console.error('Update check failed:', e.message));
-}
+const shellUi = createAppShell({
+  app, BrowserWindow, Menu, dialog, shell,
+  getWindow: () => mainWindow,
+  getUpdater: () => updater,
+});
 
-function showAbout() {
-  if (aboutWindow && !aboutWindow.isDestroyed()) { aboutWindow.focus(); return; }
-  aboutWindow = new BrowserWindow({
-    width: 380, height: 460, resizable: false, minimizable: false, maximizable: false,
-    parent: mainWindow, modal: false, autoHideMenuBar: true, title: 'About LumaDesk', show: false,
-    icon: path.join(__dirname, 'assets', 'icon.png'),
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
-  });
-  aboutWindow.setMenu(null);
-  const iconUrl = require('url').pathToFileURL(path.join(__dirname, 'assets', 'icon.png')).href;
-  aboutWindow.loadFile(path.join(__dirname, 'renderer', 'about.html'), {
-    query: {
-      version: app.getVersion(), electron: process.versions.electron, chrome: process.versions.chrome,
-      node: process.versions.node, platform: `${process.platform} ${process.arch}`, icon: iconUrl,
-    },
-  });
-  aboutWindow.once('ready-to-show', () => aboutWindow.show());
-  aboutWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https:/i.test(url)) shell.openExternal(url);
-    return { action: 'deny' };
-  });
-  aboutWindow.webContents.on('will-navigate', (e) => e.preventDefault());
-}
-
-function buildMenu() {
-  const isMac = process.platform === 'darwin';
-  const help = [
-    { label: 'LumaDesk Website', click: () => shell.openExternal('https://maislog.dev') },
-    { label: 'Release Notes', click: () => shell.openExternal('https://github.com/ysrgozudeli/lumadesk/releases') },
-    { label: 'Report an Issue', click: () => shell.openExternal('https://github.com/ysrgozudeli/lumadesk/issues') },
-    { type: 'separator' },
-    { label: 'Check for Updates…', click: () => {
-        if (checkForUpdatesManually) checkForUpdatesManually();
-        else dialog.showMessageBox(mainWindow, { type: 'info', message: 'Updates are checked only in the installed app.' });
-      } },
-    { label: 'About LumaDesk', click: showAbout },
-  ];
-  // Items forward an action id to the renderer, which already owns the logic
-  // (and the disabled states) for every command. Accelerators are display-only
-  // (registerAccelerator:false) because the renderer handles those keys itself.
-  const act = (label, action, accelerator) => ({
-    label, accelerator, registerAccelerator: false,
-    click: () => { if (mainWindow) mainWindow.webContents.send('menu-action', action); },
-  });
-  const template = [
-    ...(isMac ? [{ label: app.name, submenu: [{ label: 'About LumaDesk', click: showAbout }, { type: 'separator' }, { role: 'quit' }] }] : []),
-    { label: 'File', submenu: [
-      act('Open Folder…', 'open-folder', 'CmdOrCtrl+O'),
-      act('Open File…', 'open-file', 'CmdOrCtrl+Shift+O'),
-      { type: 'separator' },
-      act('Save', 'save', 'CmdOrCtrl+S'),
-      { type: 'separator' },
-      { label: 'Export', submenu: [
-        act('Word (.docx)', 'export-word', 'CmdOrCtrl+E'),
-        act('PowerPoint (.pptx)', 'export-ppt'),
-        act('PDF', 'export-pdf', 'CmdOrCtrl+P'),
-      ] },
-      { type: 'separator' },
-      isMac ? { role: 'close' } : { role: 'quit' },
-    ] },
-    { label: 'Edit', submenu: [
-      act('Edit Document', 'edit', 'CmdOrCtrl+Shift+E'),
-      { type: 'separator' },
-      { role: 'undo' }, { role: 'redo' },
-      { type: 'separator' },
-      { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' },
-      { type: 'separator' },
-      act('Find in Document', 'find', 'CmdOrCtrl+F'),
-      act('Search Folder', 'search-folder'),
-    ] },
-    { label: 'View', submenu: [
-      act('Back', 'back', 'Alt+Left'),
-      act('Present', 'present', 'CmdOrCtrl+Shift+Enter'),
-      act('File Type Filter…', 'filter'),
-      { type: 'separator' },
-      { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'resetZoom' },
-      { type: 'separator' },
-      { role: 'togglefullscreen' },
-      { type: 'separator' },
-      { role: 'reload' }, { role: 'toggleDevTools' },
-    ] },
-    { label: 'Tools', submenu: [
-      act('Mermaid Playground', 'playground', 'CmdOrCtrl+M'),
-    ] },
-    { role: 'windowMenu' },
-    { role: 'help', submenu: help },
-  ];
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
-}
-
-app.whenReady().then(() => { buildMenu(); createWindow(); setupAutoUpdate(); });
+app.whenReady().then(() => {
+  shellUi.buildMenu();
+  createWindow();
+  updater = setupAutoUpdate({ app, dialog, shell, getWindow: () => mainWindow });
+});
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 
@@ -221,11 +107,13 @@ ipcMain.handle('open-folder', async () => {
   const dirPath = result.filePaths[0];
   currentRootDir = dirPath;
   setupWatcher(dirPath);
-  return { path: dirPath, tree: scanDirectory(dirPath) };
+  return { path: dirPath, ...scanTree(dirPath, fileExtensions) };
 });
 
 ipcMain.handle('open-file', async () => {
-  const exts = fileExtensions.map(e => e.replace(/^\./, ''));
+  // Word files can be opened one at a time here, but are not part of the folder
+  // filter, so they never clutter a folder tree.
+  const exts = [...new Set([...fileExtensions.map(e => e.replace(/^\./, '')), 'docx'])];
   const result = await dialog.showOpenDialog(mainWindow, {
     properties: ['openFile'],
     title: 'Open File',
@@ -238,16 +126,12 @@ ipcMain.handle('open-file', async () => {
 
   const filePath = result.filePaths[0];
   try {
-    const content = fs.readFileSync(filePath, 'utf-8');
+    const doc = await loadDocument(filePath);
     // Single-file mode: no folder tree, but still watch this file for
     // live auto-refresh on save.
     currentRootDir = null;
     setupFileWatcher(filePath);
-    return {
-      path: filePath,
-      content,
-      fileName: path.basename(filePath).replace(/\.[^.]+$/, ''),
-    };
+    return { path: filePath, ...doc };
   } catch (err) {
     return { error: err.message };
   }
@@ -335,84 +219,13 @@ ipcMain.handle('read-image', async (_event, { base, src }) => {
 
 ipcMain.handle('read-file', async (_event, filePath) => {
   try {
-    const content = fs.readFileSync(filePath, 'utf-8');
-    return { content, fileName: path.basename(filePath, '.md') };
+    return await loadDocument(filePath);
   } catch (err) {
     return { error: err.message };
   }
 });
 
-// Strip a leading YAML frontmatter block (--- ... ---) so Marp/Jekyll metadata
-// doesn't get rendered as visible content at the top of the preview/PDF.
-function stripFrontmatter(markdown) {
-  return markdown.replace(/^﻿?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(\r?\n|$)/, '');
-}
-
-// GitHub-style heading slug: lowercase, drop punctuation (keep letters,
-// numbers, spaces, hyphens), spaces → hyphens. Matches the anchors that
-// Table-of-Contents links like [Overview](#overview) point at.
-function githubSlug(text) {
-  return String(text)
-    .trim()
-    .toLowerCase()
-    .replace(/[^\w\s-]/g, '') // strip punctuation (apostrophes, colons, etc.)
-    .replace(/\s+/g, '-')
-    .replace(/-+/g, '-');
-}
-
-ipcMain.handle('render-markdown', async (_event, markdown) => {
-  const { Marked } = await import('marked');
-
-  // marked v17 doesn't emit heading `id` attributes by default, so in-page
-  // TOC anchor links have nothing to jump to. Add GitHub-style slug ids,
-  // de-duplicated the same way GitHub does (append -1, -2, ...). Use a fresh
-  // Marked instance per call so the slug counter doesn't leak between renders.
-  const used = new Map();
-  const md = new Marked({
-    renderer: {
-      heading({ tokens, depth }) {
-        let text = this.parser.parseInline(tokens);
-        const raw = tokens.map((t) => t.raw || t.text || '').join('');
-        // Honor a Pandoc explicit id ({#my-id}) so TOC links that target it
-        // work and the literal {#...} isn't shown; else fall back to a slug.
-        const pandoc = raw.match(/\{#([^}]+)\}\s*$/);
-        let slug;
-        if (pandoc) {
-          slug = pandoc[1].trim();
-          text = text.replace(/\s*\{#[^}]+\}\s*$/, '');
-        } else {
-          slug = githubSlug(raw);
-        }
-        if (used.has(slug)) {
-          const n = used.get(slug) + 1;
-          used.set(slug, n);
-          slug = `${slug}-${n}`;
-        } else {
-          used.set(slug, 0);
-        }
-        return `<h${depth} id="${slug}">${text}</h${depth}>\n`;
-      },
-    },
-  });
-
-  return md.parse(stripFrontmatter(markdown), { async: false });
-});
-
-ipcMain.handle('export-word', async (_event, { title, content, author }) => {
-  const result = await dialog.showSaveDialog(mainWindow, {
-    title: 'Export as Word Document',
-    defaultPath: `${sanitizeFilename(title)}.docx`,
-    filters: [{ name: 'Word Document', extensions: ['docx'] }],
-  });
-  if (result.canceled) return { canceled: true };
-
-  try {
-    await exportToWord({ title, content, author, savePath: result.filePath });
-    return { success: true, path: result.filePath };
-  } catch (err) {
-    return { error: err.message };
-  }
-});
+ipcMain.handle('render-markdown', async (_event, markdown) => renderMarkdown(markdown));
 
 ipcMain.handle('export-word-with-images', async (_event, { title, content, author, mermaidImages, svgImages, basePath, bodyFont, bodySize, saveMermaidSidecar }) => {
   const result = await dialog.showSaveDialog(mainWindow, {
@@ -538,148 +351,25 @@ ${footerHtml}
   }
 });
 
-ipcMain.handle('get-recent-folder', () => {
-  return currentRootDir;
-});
-
 ipcMain.handle('rescan-folder', async () => {
   if (!currentRootDir) return null;
-  return { path: currentRootDir, tree: scanDirectory(currentRootDir) };
+  return { path: currentRootDir, ...scanTree(currentRootDir, fileExtensions) };
 });
 
-// Search the open folder by file name and file contents. Returns a flat list
-// of matching files; each with any name match flagged and up to a few matching
-// content lines (with line numbers) for preview/jump-to.
-ipcMain.handle('search-folder', async (_event, options) => {
-  // Back-compat: a bare string means "search names and content".
-  const opts = typeof options === 'string' ? { query: options } : (options || {});
-  const q = String(opts.query || '').trim().toLowerCase();
-  const matchName = opts.matchName !== false;
-  const matchContent = opts.matchContent !== false;
-  if (!currentRootDir || !q || (!matchName && !matchContent)) return { results: [] };
-
-  const MAX_RESULTS = 500;
-  const MAX_SNIPPETS = 5;
-  const results = [];
-
-  function walk(dir) {
-    if (results.length >= MAX_RESULTS) return;
-    let items;
-    try {
-      items = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-
-    const dirs = items.filter(i => i.isDirectory() && !i.name.startsWith('.'));
-    const files = items.filter(i => i.isFile() && fileExtensions.some(ext => i.name.endsWith(ext)));
-
-    for (const file of files) {
-      if (results.length >= MAX_RESULTS) return;
-      const full = path.join(dir, file.name);
-      const nameMatch = matchName && file.name.toLowerCase().includes(q);
-
-      const snippets = [];
-      let totalContentMatches = 0;
-      if (matchContent) {
-        try {
-          const content = fs.readFileSync(full, 'utf-8');
-          const lines = content.split(/\r?\n/);
-          for (let i = 0; i < lines.length; i++) {
-            if (lines[i].toLowerCase().includes(q)) {
-              totalContentMatches++;
-              if (snippets.length < MAX_SNIPPETS) {
-                snippets.push({ line: i + 1, text: lines[i].trim().slice(0, 200) });
-              }
-            }
-          }
-        } catch {
-          // Unreadable file — name match (if any) still counts.
-        }
-      }
-
-      if (nameMatch || totalContentMatches > 0) {
-        results.push({
-          path: full,
-          name: cleanDisplayName(file.name.replace(/\.[^.]+$/, '')),
-          rawName: file.name,
-          nameMatch,
-          snippets,
-          totalContentMatches,
-        });
-      }
-    }
-
-    for (const d of dirs) {
-      if (results.length >= MAX_RESULTS) return;
-      walk(path.join(dir, d.name));
-    }
-  }
-
-  walk(currentRootDir);
-  return { results, truncated: results.length >= MAX_RESULTS };
-});
+// Search the open folder by file name and file contents (see lib/fileScanner.js).
+ipcMain.handle('search-folder', async (_event, options) => searchFolder(currentRootDir, options, fileExtensions));
 
 ipcMain.handle('get-extensions', () => fileExtensions);
 
 ipcMain.handle('set-extensions', async (_event, extensions) => {
   fileExtensions = extensions.map(e => e.startsWith('.') ? e : '.' + e).filter(Boolean);
   if (currentRootDir) {
-    const tree = scanDirectory(currentRootDir);
-    mainWindow.webContents.send('tree-changed', tree);
-    return { path: currentRootDir, tree };
+    const scanned = scanTree(currentRootDir, fileExtensions);
+    mainWindow.webContents.send('tree-changed', scanned.tree);
+    return { path: currentRootDir, ...scanned };
   }
   return null;
 });
-
-// ---- File Scanner ----
-
-function scanDirectory(dirPath, depth = 0) {
-  const entries = [];
-  let items;
-
-  try {
-    items = fs.readdirSync(dirPath, { withFileTypes: true });
-  } catch {
-    return entries;
-  }
-
-  // Sort: directories first, then files; both alphabetically (numbered prefixes sort naturally)
-  const dirs = items.filter(i => i.isDirectory() && !i.name.startsWith('.')).sort((a, b) => a.name.localeCompare(b.name));
-  const files = items.filter(i => i.isFile() && fileExtensions.some(ext => i.name.endsWith(ext))).sort((a, b) => a.name.localeCompare(b.name));
-
-  for (const dir of dirs) {
-    const fullPath = path.join(dirPath, dir.name);
-    const children = scanDirectory(fullPath, depth + 1);
-    if (children.length > 0) { // Only show folders that contain .md files
-      entries.push({
-        type: 'folder',
-        name: cleanDisplayName(dir.name),
-        rawName: dir.name,
-        path: fullPath,
-        children,
-      });
-    }
-  }
-
-  for (const file of files) {
-    entries.push({
-      type: 'file',
-      name: cleanDisplayName(file.name.replace(/\.[^.]+$/, '')),
-      rawName: file.name,
-      path: path.join(dirPath, file.name),
-    });
-  }
-
-  return entries;
-}
-
-/**
- * Remove leading number prefixes like "01-", "02_", "1. "
- */
-function cleanDisplayName(name) {
-  return name.replace(/^\d+[-_.\s]+/, '').trim();
-}
 
 function sanitizeFilename(name) {
   return name.replace(/[^a-zA-Z0-9-_ ]/g, '').substring(0, 100).trim();
@@ -691,10 +381,10 @@ function setupWatcher(dirPath) {
   if (watcher) watcher.close();
 
   watcher = chokidar.watch(dirPath, {
-    ignored: /(^|[\/\\])\./,
+    ignored: (p) => p !== dirPath && skipDir(path.basename(p)),
     persistent: true,
     ignoreInitial: true,
-    depth: 10,
+    depth: LIMITS.maxDepth,
   });
 
   watcher.on('change', (filePath) => {
@@ -739,7 +429,7 @@ function notifyTreeChange() {
   clearTimeout(treeChangeTimeout);
   treeChangeTimeout = setTimeout(() => {
     if (currentRootDir && mainWindow) {
-      mainWindow.webContents.send('tree-changed', scanDirectory(currentRootDir));
+      mainWindow.webContents.send('tree-changed', scanTree(currentRootDir, fileExtensions).tree);
     }
   }, 500);
 }

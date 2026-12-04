@@ -11,6 +11,7 @@
   "scripts": {
     "start": "electron .",
     "dev": "electron . --dev",
+    "test": "node --test test/",
     "dist": "electron-builder",
     "dist:win": "electron-builder --win",
     "dist:portable": "electron-builder --win portable",
@@ -109,6 +110,7 @@
     "chokidar": "^3.6.0",
     "docx": "^9.4.1",
     "electron-updater": "^6.8.11",
+    "mammoth": "^1.13.0",
     "marked": "^17.0.1",
     "mermaid": "^11.14.0",
     "pptxgenjs": "^4.0.1",

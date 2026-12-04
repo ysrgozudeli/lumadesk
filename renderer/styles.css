@@ -105,10 +105,6 @@ body {
   user-select: none;
 }
 
-#toolbar button.icon-only {
-  padding: 6px 8px;
-}
-
 /* Edit is the primary action while reading */
 #toolbar #btn-edit:not(.active):not(:disabled) {
   border-color: var(--primary);
@@ -499,31 +495,69 @@ body {
   margin: 0;
 }
 
+.tree-folder-header,
+.tree-file {
+  --indent: calc(8px + var(--depth, 0) * 14px);
+}
+
 .tree-folder-header {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 8px 4px 12px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+  gap: 6px;
+  margin: 1px 4px;
+  padding: 4px 8px 4px var(--indent);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  border-radius: 4px;
   cursor: pointer;
   user-select: none;
 }
 
 .tree-folder-header:hover {
-  color: var(--text);
+  background: var(--bg-hover);
 }
 
 .tree-folder-header .chevron {
-  transition: transform 0.15s;
   flex-shrink: 0;
+  color: var(--text-dim);
+  transition: transform 0.15s;
 }
 
 .tree-folder-header.collapsed .chevron {
   transform: rotate(-90deg);
+}
+
+/* Closed folder when collapsed, open folder when expanded */
+.tree-folder-header .icon-folder,
+.tree-folder-header .icon-folder-open {
+  flex-shrink: 0;
+  color: #d9a441;
+}
+
+.tree-folder-header .icon-folder { display: none; }
+.tree-folder-header.collapsed .icon-folder { display: block; }
+.tree-folder-header.collapsed .icon-folder-open { display: none; }
+
+.tree-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-count {
+  flex-shrink: 0;
+  min-width: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--bg-active);
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 .tree-folder-children {
@@ -537,8 +571,9 @@ body {
 .tree-file {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 12px 5px 24px;
+  gap: 8px;
+  /* 14px lines the file icon up under the folder icon (chevron + gap) */
+  padding: 5px 12px 5px calc(var(--indent) + 18px);
   font-size: 13px;
   color: var(--text);
   cursor: pointer;
@@ -559,20 +594,17 @@ body {
 
 .tree-file-icon {
   flex-shrink: 0;
-  opacity: 0.5;
+  opacity: 0.85;
 }
+
+.tree-file .icon-md { color: #2563eb; }
+.tree-file .icon-txt { color: var(--text-muted); }
+.tree-file .icon-docx { color: #2b6cb0; }
 
 .tree-file.active .tree-file-icon {
+  color: #fff;
   opacity: 1;
 }
-
-/* Nested depth indentation */
-.depth-1 .tree-file { padding-left: 24px; }
-.depth-2 .tree-file { padding-left: 36px; }
-.depth-3 .tree-file { padding-left: 48px; }
-.depth-1 > .tree-folder-header { padding-left: 12px; }
-.depth-2 > .tree-folder-header { padding-left: 24px; }
-.depth-3 > .tree-folder-header { padding-left: 36px; }
 
 /* ---- Preview ---- */
 #preview-container {
@@ -593,63 +625,6 @@ body {
   min-height: 0;
 }
 
-/* Embedded web view (external links opened in-app) */
-#web-pane {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--bg);
-  z-index: 5;
-}
-
-#web-bar {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg);
-}
-
-#web-url {
-  flex: 1;
-  min-width: 0;
-  font-size: 12px;
-  color: var(--text-dim);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-#web-open-browser {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--text);
-  font-size: 12px;
-  cursor: pointer;
-  transition: all 0.15s;
-}
-
-#web-open-browser:hover {
-  background: var(--bg-hover);
-  border-color: var(--text-dim);
-}
-
-#web-view {
-  flex: 1 1 auto;
-  width: 100%;
-  border: none;
-}
-
-/* The editor takes the place of the reading view (same spot, same scroll). */
 #preview-container.editing #preview-pane {
   display: none;
 }
@@ -868,6 +843,17 @@ body {
 }
 
 /* Markdown preview styling */
+.readonly-banner {
+  display: inline-block;
+  margin-bottom: 16px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--bg-hover);
+  color: var(--text-muted);
+  font-size: 12px;
+  user-select: none;
+}
+
 .markdown-body {
   padding: 32px 48px;
   max-width: 900px;
