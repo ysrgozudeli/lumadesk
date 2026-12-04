@@ -600,9 +600,14 @@ body {
   border: none;
 }
 
+/* The editor takes the place of the reading view (same spot, same scroll). */
 #preview-container.editing #preview-pane {
+  display: none;
+}
+
+#preview-container.editing #editor-pane {
   flex: 1 1 auto;
-  overflow-y: auto;
+  height: auto;
 }
 
 #editor-divider {

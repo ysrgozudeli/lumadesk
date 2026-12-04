@@ -2020,6 +2020,11 @@ async function renderEditorDiagrams(scope) {
 }
 
 // ---- HTML → Markdown (for WYSIWYG mode) ----
+// contenteditable inserts non-breaking spaces (U+00A0) in place of normal
+// spaces that HTML would otherwise collapse (trailing, doubled, edge-of-node).
+// Turn them back into ordinary spaces so they don't leak into the saved file.
+function nbspToSpace(s) { return s.replace(/ /g, ' '); }
+
 function htmlToMarkdown(root) {
   const parts = [];
   root.childNodes.forEach((n) => {
@@ -2032,7 +2037,7 @@ function htmlToMarkdown(root) {
 function serializeInline(node) {
   let out = '';
   node.childNodes.forEach((n) => {
-    if (n.nodeType === 3) { out += n.nodeValue; return; }
+    if (n.nodeType === 3) { out += nbspToSpace(n.nodeValue); return; }
     if (n.nodeType !== 1) return;
     const tag = n.nodeName.toLowerCase();
     const inner = serializeInline(n);
@@ -2040,7 +2045,7 @@ function serializeInline(node) {
       case 'strong': case 'b': out += inner.trim() ? '**' + inner + '**' : ''; break;
       case 'em': case 'i': out += inner.trim() ? '*' + inner + '*' : ''; break;
       case 'del': case 's': case 'strike': out += '~~' + inner + '~~'; break;
-      case 'code': out += '`' + n.textContent + '`'; break;
+      case 'code': out += '`' + nbspToSpace(n.textContent) + '`'; break;
       case 'a': out += '[' + inner + '](' + (n.getAttribute('href') || '') + ')'; break;
       case 'br': out += '  \n'; break;
       case 'img': out += '![' + (n.getAttribute('alt') || '') + '](' + (n.getAttribute('src') || '') + ')'; break;
@@ -2051,7 +2056,7 @@ function serializeInline(node) {
 }
 
 function serializeBlock(node) {
-  if (node.nodeType === 3) return node.nodeValue.trim();
+  if (node.nodeType === 3) return nbspToSpace(node.nodeValue).trim();
   if (node.nodeType !== 1) return '';
   const el = node;
   const tag = el.nodeName.toLowerCase();
@@ -2079,7 +2084,7 @@ function serializeBlock(node) {
     }
     case 'pre': {
       const code = el.querySelector('code');
-      const text = (code ? code.textContent : el.textContent).replace(/\n$/, '');
+      const text = nbspToSpace(code ? code.textContent : el.textContent).replace(/\n$/, '');
       const m = code && code.className.match(/language-([\w-]+)/);
       return '```' + (m ? m[1] : '') + '\n' + text + '\n```';
     }
@@ -2101,7 +2106,7 @@ function serializeList(el, ordered, indent) {
     let inline = '';
     li.childNodes.forEach((n) => {
       if (n.nodeType === 1 && (n.nodeName === 'UL' || n.nodeName === 'OL')) return;
-      if (n.nodeType === 3) inline += n.nodeValue;
+      if (n.nodeType === 3) inline += nbspToSpace(n.nodeValue);
       else if (n.nodeType === 1) inline += serializeInline(n);
     });
     lines.push(indent + marker + inline.trim());
@@ -2134,8 +2139,11 @@ function serializeTable(table) {
 }
 
 // ---- Edit mode enter/exit ----
-function enterEditMode() {
+async function enterEditMode() {
   if (!currentFilePath) { statusText.textContent = 'Open a file to edit'; return; }
+  // Remember where the reader was so the editor opens at the same spot.
+  const max = previewContainer.scrollHeight - previewContainer.clientHeight;
+  const readFrac = max > 0 ? previewContainer.scrollTop / max : 0;
   editorState.active = true;
   editorState.mode = 'text';
   editorState.fm = '';
@@ -2145,19 +2153,20 @@ function enterEditMode() {
   editorModeSwitch.querySelectorAll('.mode-opt').forEach((b) => b.classList.toggle('active', b.dataset.mode === 'text'));
 
   previewContainer.classList.add('editing');
-  editorDivider.style.display = 'block';
   editorPane.style.display = 'flex';
-  if (!editorPane.style.height) {
-    editorPane.style.height = Math.round(previewContainer.clientHeight * 0.42) + 'px';
-  }
   btnEdit.classList.add('active');
   setEditorDirty(false);
-  editorTextarea.focus();
   statusText.textContent = 'Editing';
+  // Open straight into Visual so it reads like the document, editable in place.
+  await setEditorMode('wysiwyg');
+  setScrollFrac(editorWysiwyg, readFrac);
 }
 
 function exitEditMode() {
   if (editorState.dirty && !confirm('Discard unsaved changes?')) return;
+  const edEl = editorState.mode === 'wysiwyg' ? editorWysiwyg : editorTextarea;
+  const edMax = edEl.scrollHeight - edEl.clientHeight;
+  const edFrac = edMax > 0 ? edEl.scrollTop / edMax : 0;
   editorState.active = false;
   previewContainer.classList.remove('editing');
   editorDivider.style.display = 'none';
@@ -2165,7 +2174,7 @@ function exitEditMode() {
   btnEdit.classList.remove('active');
   setEditorDirty(false);
   // Restore the preview to the last saved content.
-  renderTopPreview(currentContent);
+  renderTopPreview(currentContent).then(() => setScrollFrac(previewContainer, edFrac));
   statusText.textContent = 'Ready';
 }
 
