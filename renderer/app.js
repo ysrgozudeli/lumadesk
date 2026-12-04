@@ -392,7 +392,8 @@ async function openSingleFile() {
 
   // Single-file mode: show just this file in the sidebar so it stays
   // visible and selectable, then render it via the shared select path.
-  currentTree = [{ type: 'file', name: result.fileName, path: result.path }];
+  const base = result.path.split(/[/\\]/).pop();
+  currentTree = [{ type: 'file', name: base, rawName: base, path: result.path }];
   folderName.textContent = result.path.split(/[/\\]/).pop();
   renderTree(currentTree);
   // Single-file mode: no folder to search across.
@@ -443,10 +444,10 @@ function renderTree(tree, depth = 0, parent = fileTreeEl) {
 
       const header = document.createElement('div');
       header.className = 'tree-folder-header';
-      header.title = item.name;
+      header.title = item.rawName || item.name;
       header.innerHTML = TREE_ICONS.chevron + TREE_ICONS.folder + TREE_ICONS.folderOpen +
         '<span class="tree-label"></span><span class="tree-count"></span>';
-      header.querySelector('.tree-label').textContent = item.name;
+      header.querySelector('.tree-label').textContent = item.rawName || item.name;
       header.querySelector('.tree-count').textContent = countFiles(item.children || []);
 
       const children = document.createElement('div');
@@ -473,7 +474,7 @@ function renderFileItem(container, item, depth) {
   fileEl.dataset.path = item.path;
   fileEl.title = item.rawName || item.name;
   fileEl.innerHTML = fileIconFor(item.rawName || item.path) + '<span class="tree-label"></span>';
-  fileEl.querySelector('.tree-label').textContent = item.name;
+  fileEl.querySelector('.tree-label').textContent = item.rawName || item.name;
   fileEl.addEventListener('click', () => selectFile(item.path));
   fileEl.addEventListener('contextmenu', (e) => {
     e.preventDefault();
@@ -1472,7 +1473,7 @@ function renderFolderSearchResults(results, query, truncated) {
     html += `<div class="search-result${active}">`;
     html += `<div class="search-result-file" data-path="${escapeHtml(r.path)}"${fileNav}>`;
     html += `<svg class="tree-file-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`;
-    html += `<span class="search-result-name">${(r.nameMatch && searchMode === 'name') ? highlightSnippet(r.name, query) : escapeHtml(r.name)}</span>`;
+    html += `<span class="search-result-name">${(r.nameMatch && searchMode === 'name') ? highlightSnippet(r.rawName || r.name, query) : escapeHtml(r.rawName || r.name)}</span>`;
     if (searchMode === 'content' && r.totalContentMatches > 0) {
       html += `<span class="search-result-count">${r.totalContentMatches}</span>`;
     }
