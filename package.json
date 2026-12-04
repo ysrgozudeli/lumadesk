@@ -2,7 +2,7 @@
   "name": "lumadesk",
   "version": "1.5.5",
   "description": "Markdown preview and Word export desktop app",
-  "author": "Peerluma",
+  "author": "Maislog",
   "main": "main.js",
   "repository": {
     "type": "git",
@@ -101,7 +101,7 @@
       ],
       "icon": "assets/icon.png",
       "category": "Office",
-      "maintainer": "Peerluma <ysrgozudeli@gmail.com>",
+      "maintainer": "Maislog <ysrgozudeli@gmail.com>",
       "synopsis": "Markdown preview and Word/PDF export desktop app"
     }
   },

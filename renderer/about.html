@@ -32,7 +32,7 @@
   <div class="ver" id="ver"></div>
   <table id="info"></table>
   <div class="links">
-    <a data-url="https://peerluma.com">peerluma.com</a>
+    <a data-url="https://maislog.dev">maislog.dev</a>
     <a data-url="https://github.com/ysrgozudeli/lumadesk/releases">Release notes</a>
   </div>
   <div class="copy" id="copy"></div>
@@ -40,7 +40,7 @@
   const q = new URLSearchParams(location.search);
   document.getElementById('icon').src = q.get('icon');
   document.getElementById('ver').textContent = 'Version ' + q.get('version');
-  document.getElementById('copy').textContent = '© ' + new Date().getFullYear() + ' Peerluma. All rights reserved.';
+  document.getElementById('copy').textContent = '© ' + new Date().getFullYear() + ' Maislog. All rights reserved.';
   const rows = [['Electron', q.get('electron')], ['Chromium', q.get('chrome')], ['Node.js', q.get('node')],
                 ['Platform', q.get('platform')]];
   document.getElementById('info').innerHTML = rows.map(([k, v]) => '<tr><td>' + k + '</td><td>' + v + '</td></tr>').join('');

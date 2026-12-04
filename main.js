@@ -142,7 +142,7 @@ function showAbout() {
 function buildMenu() {
   const isMac = process.platform === 'darwin';
   const help = [
-    { label: 'LumaDesk Website', click: () => shell.openExternal('https://peerluma.com') },
+    { label: 'LumaDesk Website', click: () => shell.openExternal('https://maislog.dev') },
     { label: 'Release Notes', click: () => shell.openExternal('https://github.com/ysrgozudeli/lumadesk/releases') },
     { label: 'Report an Issue', click: () => shell.openExternal('https://github.com/ysrgozudeli/lumadesk/issues') },
     { type: 'separator' },
@@ -477,7 +477,7 @@ ipcMain.handle('export-pdf', async (_event, { title, html, slides }) => {
     <h1>${title.replace(/</g, '&lt;')}</h1>
     <div class="meta">Exported ${new Date().toLocaleDateString()}</div>
   </div>`;
-    const footerHtml = slides ? '' : `  <div class="footer">Exported from LumaDesk &mdash; <a href="https://peerluma.com">peerluma.com</a></div>`;
+    const footerHtml = slides ? '' : `  <div class="footer">Exported from LumaDesk &mdash; <a href="https://maislog.dev">maislog.dev</a></div>`;
 
     const styledHtml = `<!DOCTYPE html>
 <html><head><meta charset="UTF-8"><title>${title}</title>

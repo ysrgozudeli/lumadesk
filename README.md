@@ -23,7 +23,7 @@ A lightweight desktop app for previewing Markdown documents and exporting them t
 ### Install
 
 ```bash
-git clone https://github.com/peerluma/lumadesk.git
+git clone https://github.com/ysrgozudeli/lumadesk.git
 cd lumadesk
 npm install
 ```

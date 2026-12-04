@@ -1,4 +1,4 @@
-// PPT export — ported from peerluma's documentExport.ts (TS → JS).
+// PPT export.
 // Uses pptxgenjs in renderer to build the .pptx, then ships the
 // ArrayBuffer to main process via IPC for save dialog + write.
 //
