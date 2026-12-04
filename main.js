@@ -75,7 +75,37 @@ function createWindow() {
   }
 }
 
-app.whenReady().then(createWindow);
+// ---- Auto update (GitHub Releases via electron-updater) ----
+// Installed builds download in the background and offer a restart. The portable
+// .exe can't replace itself, so it only points the user at the release page.
+function setupAutoUpdate() {
+  if (!app.isPackaged) return;
+  const { autoUpdater } = require('electron-updater');
+  const portable = !!process.env.PORTABLE_EXECUTABLE_FILE;
+  autoUpdater.autoDownload = !portable;
+  autoUpdater.autoInstallOnAppQuit = !portable;
+  autoUpdater.on('error', (err) => console.error('Auto-update error:', err && err.message));
+  autoUpdater.on('update-available', (info) => {
+    if (!portable) return;
+    dialog.showMessageBox(mainWindow, {
+      type: 'info', buttons: ['Download', 'Later'], defaultId: 0, cancelId: 1,
+      message: `LumaDesk ${info.version} is available`,
+      detail: 'The portable version cannot update itself. Download the new version?',
+    }).then((r) => {
+      if (r.response === 0) shell.openExternal('https://github.com/ysrgozudeli/lumadesk/releases/latest');
+    });
+  });
+  autoUpdater.on('update-downloaded', (info) => {
+    dialog.showMessageBox(mainWindow, {
+      type: 'info', buttons: ['Restart now', 'Later'], defaultId: 0, cancelId: 1,
+      message: `LumaDesk ${info.version} is ready to install`,
+      detail: 'Restart to update, or it will install the next time you close the app.',
+    }).then((r) => { if (r.response === 0) autoUpdater.quitAndInstall(); });
+  });
+  autoUpdater.checkForUpdates().catch((e) => console.error('Update check failed:', e.message));
+}
+
+app.whenReady().then(() => { createWindow(); setupAutoUpdate(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 

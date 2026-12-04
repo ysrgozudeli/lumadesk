@@ -1,6 +1,6 @@
 {
   "name": "lumadesk",
-  "version": "1.5.3",
+  "version": "1.5.4",
   "description": "Markdown preview and Word export desktop app",
   "author": "Peerluma",
   "main": "main.js",
@@ -28,7 +28,8 @@
       {
         "provider": "github",
         "owner": "ysrgozudeli",
-        "repo": "lumadesk"
+        "repo": "lumadesk",
+        "releaseType": "release"
       }
     ],
     "files": [
@@ -106,9 +107,11 @@
   "dependencies": {
     "chokidar": "^3.6.0",
     "docx": "^9.4.1",
+    "electron-updater": "^6.8.11",
     "marked": "^17.0.1",
     "mermaid": "^11.14.0",
-    "pptxgenjs": "^4.0.1"
+    "pptxgenjs": "^4.0.1",
+    "unzipper": "^0.12.5"
   },
   "devDependencies": {
     "electron": "^33.0.0",
