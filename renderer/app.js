@@ -1222,7 +1222,11 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('contextmenu', (e) => {
-  if (!e.target.closest('.tree-file') && fileContextMenu.style.display !== 'none') {
+  // Keep the menu open when it was opened from a tree file or a search result;
+  // close it for right-clicks anywhere else.
+  const inMenuSource = e.target.closest('.tree-file') ||
+    e.target.closest('#folder-search-results [data-path]');
+  if (!inMenuSource && fileContextMenu.style.display !== 'none') {
     closeFileContextMenu();
   }
 });
@@ -1517,6 +1521,14 @@ async function openSearchResult(filePath, query) {
 folderSearchResults.addEventListener('click', (e) => {
   const el = e.target.closest('[data-path]');
   if (el) openNavEl(el);
+});
+
+// Right-click a search result to get the same file context menu as the tree.
+folderSearchResults.addEventListener('contextmenu', (e) => {
+  const el = e.target.closest('[data-path]');
+  if (!el) return;
+  e.preventDefault();
+  openFileContextMenu(e.clientX, e.clientY, el.dataset.path);
 });
 
 folderSearchInput.addEventListener('input', () => {
