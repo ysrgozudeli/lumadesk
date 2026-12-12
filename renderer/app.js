@@ -548,6 +548,7 @@ async function selectFile(filePath) {
   btnExportPpt.disabled = currentReadOnly;
   btnPresent.disabled = currentReadOnly;
   btnEdit.disabled = currentReadOnly;
+  btnRefresh.disabled = false;
   statusFile.textContent = filePath.split(/[/\\]/).pop();
   statusText.textContent = 'Ready';
 
@@ -688,30 +689,61 @@ btnExportWord.addEventListener('click', async () => {
   btnExportWord.disabled = false;
 });
 
-// ---- File Watcher ----
-window.lumadesk.onFileChanged(async (filePath) => {
-  // Don't hot-reload over an open edit session (would discard the user's work).
-  if (editorState.active && filePath === currentFilePath) {
-    statusText.textContent = 'File changed on disk — not reloaded while editing';
+// ---- Reload current file from disk (auto on change, or manual Refresh) ----
+async function reloadCurrentFile({ manual = false } = {}) {
+  if (!currentFilePath) return;
+  // An open edit session is only replaced on a manual refresh, and only after
+  // the user agrees to drop unsaved changes.
+  if (editorState.active) {
+    if (!manual) {
+      statusText.textContent = 'File changed on disk — not reloaded while editing (Refresh to load it)';
+      return;
+    }
+    if (editorState.dirty && !confirm('Reload from disk? Your unsaved changes will be lost.')) return;
+  }
+
+  const result = await window.lumadesk.readFile(currentFilePath);
+  if (result.error) {
+    statusText.textContent = `Refresh failed: ${result.error}`;
     return;
   }
-  if (filePath === currentFilePath) {
-    const result = await window.lumadesk.readFile(filePath);
-    if (!result.error) {
-      currentContent = result.content;
-      const html = result.readOnly ? result.html : await window.lumadesk.renderMarkdown(result.content);
-      previewEl.innerHTML = html;
-      if (result.readOnly) previewEl.prepend(readOnlyBanner());
-      await resolveImages();
-      await renderSvgBlocks();
-      await renderMermaidBlocks();
-      // Re-apply active search after hot-reload
-      if (searchBar.style.display !== 'none' && searchInput.value) {
-        highlightSearch(searchInput.value);
-      }
-      statusText.textContent = 'File updated';
+
+  // Keep the reader's place across the reload.
+  const scrollPos = previewContainer.scrollTop;
+  currentContent = result.content;
+  const html = result.readOnly ? result.html : await window.lumadesk.renderMarkdown(result.content);
+  previewEl.innerHTML = html;
+  if (result.readOnly) previewEl.prepend(readOnlyBanner());
+  await resolveImages();
+  await renderSvgBlocks();
+  await renderMermaidBlocks();
+  previewContainer.scrollTop = scrollPos;
+
+  if (editorState.active) {
+    editorTextarea.value = currentContent;
+    editorState.fm = '';
+    if (editorState.mode === 'wysiwyg') {
+      const { fm, body } = splitFrontmatter(currentContent);
+      editorState.fm = fm;
+      await renderWysiwygFromMarkdown(body);
     }
+    setEditorDirty(false);
+    renderLineNumbers();
   }
+
+  // Re-apply active search after reload
+  if (searchBar.style.display !== 'none' && searchInput.value) {
+    highlightSearch(searchInput.value);
+  }
+  statusText.textContent = manual ? 'Refreshed from disk' : 'File updated';
+}
+
+const btnRefresh = $('#btn-refresh');
+btnRefresh.addEventListener('click', () => reloadCurrentFile({ manual: true }));
+
+// ---- File Watcher ----
+window.lumadesk.onFileChanged((filePath) => {
+  if (filePath === currentFilePath) reloadCurrentFile();
 });
 
 window.lumadesk.onTreeChanged((tree) => {
@@ -2833,6 +2865,11 @@ document.addEventListener('keydown', (e) => {
     exitEditMode();
     return;
   }
+  if (e.key === 'F5' && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    if (!btnRefresh.disabled) btnRefresh.click();
+    return;
+  }
   if ((e.ctrlKey || e.metaKey) && e.key === 'm') {
     e.preventDefault();
     openPlayground();
@@ -2885,6 +2922,7 @@ const MENU_ACTIONS = {
   'find': () => openSearch(),
   'search-folder': () => { if (folderSearchInput.offsetParent) folderSearchInput.focus(); else statusText.textContent = 'Open a folder to search its files'; },
   'back': () => { if (btnBack.offsetParent) btnBack.click(); },
+  'refresh': () => { if (!btnRefresh.disabled) btnRefresh.click(); },
   'present': () => { if (!btnPresent.disabled) openPresent(); },
   'playground': () => openPlayground(),
   'filter': () => btnFilter.click(),
