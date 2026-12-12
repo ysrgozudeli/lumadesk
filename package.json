@@ -1,6 +1,6 @@
 {
   "name": "lumadesk",
-  "version": "1.5.10",
+  "version": "1.5.11",
   "description": "Markdown preview and Word export desktop app",
   "author": "Maislog",
   "main": "main.js",
