@@ -571,6 +571,7 @@ async function selectFile(filePath) {
       await renderWysiwygFromMarkdown(body);
     }
     setEditorDirty(false);
+    renderLineNumbers();
   }
 
   // If this file was opened from a folder-search content result, re-apply the
@@ -867,12 +868,16 @@ document.addEventListener('mouseup', () => {
 });
 
 // Click on mermaid/svg diagram in preview → open modal
-previewEl.addEventListener('click', (e) => {
+function onDiagramClick(e) {
   const diagram = e.target.closest('.mermaid-diagram, .svg-diagram');
   if (diagram) {
+    e.preventDefault();
     openMermaidModal(diagram.innerHTML);
   }
-});
+}
+previewEl.addEventListener('click', onDiagramClick);
+// The Visual editor renders diagrams the same way, so they open in the zoom modal too.
+$('#editor-wysiwyg').addEventListener('click', onDiagramClick);
 
 // Smooth-scroll to an in-document anchor (heading id or [name]). Returns whether
 // a matching target was found. Used by both TOC links and internal file links.
@@ -1235,15 +1240,36 @@ window.addEventListener('blur', closeFileContextMenu);
 window.addEventListener('resize', closeFileContextMenu);
 
 // ---- In-document Search ----
+// Find works on whichever surface is visible: the read-only preview, or (in
+// edit mode) the Visual contenteditable or the Markdown textarea.
+//  - preview:  hits are <mark> elements wrapped around the matched text.
+//  - wysiwyg:  hits are DOM Ranges painted with the CSS Custom Highlight API,
+//              so the editable DOM (and the saved Markdown) is never touched.
+//  - text:     hits are {start, end} offsets into the textarea value; the
+//              current hit is drawn by an overlay positioned via a mirror div.
 const searchBar = $('#search-bar');
 const searchInput = $('#search-input');
 const searchCount = $('#search-count');
 const searchPrev = $('#search-prev');
 const searchNext = $('#search-next');
 const searchClose = $('#search-close');
+const editorSearchMarker = $('#editor-search-marker');
+const HAS_CSS_HIGHLIGHTS = typeof CSS !== 'undefined' && CSS.highlights && typeof Highlight !== 'undefined';
 
 let searchHits = [];
 let searchIndex = -1;
+let searchHitsTarget = 'preview';
+let textareaMarkerPos = null; // current hit box in textarea content coordinates
+let editorSearchRefreshTimer = null;
+
+function searchTarget() {
+  if (!editorState.active) return 'preview';
+  return editorState.mode === 'wysiwyg' ? 'wysiwyg' : 'text';
+}
+
+function isSearchOpen() {
+  return searchBar.style.display !== 'none';
+}
 
 function clearSearchHighlights() {
   const marks = previewEl.querySelectorAll('mark.search-hit');
@@ -1253,27 +1279,28 @@ function clearSearchHighlights() {
     parent.removeChild(m);
     parent.normalize();
   });
+  if (HAS_CSS_HIGHLIGHTS) {
+    CSS.highlights.delete('search-hit');
+    CSS.highlights.delete('search-current');
+  }
+  textareaMarkerPos = null;
+  editorSearchMarker.style.display = 'none';
   searchHits = [];
   searchIndex = -1;
 }
 
-function highlightSearch(query) {
-  clearSearchHighlights();
-  if (!query) {
-    updateSearchUI();
-    return;
-  }
-
-  const lower = query.toLowerCase();
-  const walker = document.createTreeWalker(previewEl, NodeFilter.SHOW_TEXT, {
+// Text nodes under `root` containing `lower`, skipping diagrams/script/style/marks.
+function collectSearchTextNodes(root, lower) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
       if (!node.nodeValue || !node.nodeValue.toLowerCase().includes(lower)) {
         return NodeFilter.FILTER_REJECT;
       }
-      // Skip text inside mermaid SVGs, script, style
       let p = node.parentNode;
-      while (p && p !== previewEl) {
-        if (p.classList && p.classList.contains('mermaid-diagram')) return NodeFilter.FILTER_REJECT;
+      while (p && p !== root) {
+        if (p.classList && (p.classList.contains('mermaid-diagram') || p.classList.contains('svg-diagram'))) {
+          return NodeFilter.FILTER_REJECT;
+        }
         const tag = p.nodeName;
         if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'MARK') return NodeFilter.FILTER_REJECT;
         p = p.parentNode;
@@ -1281,12 +1308,14 @@ function highlightSearch(query) {
       return NodeFilter.FILTER_ACCEPT;
     },
   });
-
-  const textNodes = [];
+  const nodes = [];
   let n;
-  while ((n = walker.nextNode())) textNodes.push(n);
+  while ((n = walker.nextNode())) nodes.push(n);
+  return nodes;
+}
 
-  for (const textNode of textNodes) {
+function findPreviewHits(query, lower) {
+  for (const textNode of collectSearchTextNodes(previewEl, lower)) {
     const text = textNode.nodeValue;
     const lowerText = text.toLowerCase();
     const frag = document.createDocumentFragment();
@@ -1309,20 +1338,134 @@ function highlightSearch(query) {
     }
     textNode.parentNode.replaceChild(frag, textNode);
   }
+}
+
+function findWysiwygHits(query, lower) {
+  for (const textNode of collectSearchTextNodes(editorWysiwyg, lower)) {
+    const lowerText = textNode.nodeValue.toLowerCase();
+    let idx = lowerText.indexOf(lower);
+    while (idx !== -1) {
+      const r = document.createRange();
+      r.setStart(textNode, idx);
+      r.setEnd(textNode, idx + query.length);
+      searchHits.push(r);
+      idx = lowerText.indexOf(lower, idx + query.length);
+    }
+  }
+  if (HAS_CSS_HIGHLIGHTS && searchHits.length) {
+    CSS.highlights.set('search-hit', new Highlight(...searchHits));
+  }
+}
+
+function findTextareaHits(query, lower) {
+  const lowerText = editorTextarea.value.toLowerCase();
+  let idx = lowerText.indexOf(lower);
+  while (idx !== -1) {
+    searchHits.push({ start: idx, end: idx + query.length });
+    idx = lowerText.indexOf(lower, idx + query.length);
+  }
+}
+
+// opts.keepIndex: stay near the previous hit (used when re-searching after an
+// edit or mode switch). opts.scroll: bring the current hit into view.
+function highlightSearch(query, opts = {}) {
+  const { keepIndex = false, scroll = true } = opts;
+  const prevIndex = searchIndex;
+  clearSearchHighlights();
+  searchHitsTarget = searchTarget();
+  if (!query) {
+    updateSearchUI();
+    return;
+  }
+
+  const lower = query.toLowerCase();
+  if (searchHitsTarget === 'wysiwyg') findWysiwygHits(query, lower);
+  else if (searchHitsTarget === 'text') findTextareaHits(query, lower);
+  else findPreviewHits(query, lower);
 
   if (searchHits.length > 0) {
-    searchIndex = 0;
-    focusCurrentHit();
+    searchIndex = keepIndex && prevIndex >= 0 ? Math.min(prevIndex, searchHits.length - 1) : 0;
+    focusCurrentHit(scroll);
   }
   updateSearchUI();
 }
 
-function focusCurrentHit() {
-  searchHits.forEach((m) => m.classList.remove('current'));
-  if (searchIndex >= 0 && searchIndex < searchHits.length) {
-    const current = searchHits[searchIndex];
+// Centre a client-space rect vertically inside a scroll container.
+function scrollRectIntoCenter(container, rect, smooth = true) {
+  const c = container.getBoundingClientRect();
+  const delta = rect.top + rect.height / 2 - (c.top + c.height / 2);
+  container.scrollBy({ top: delta, behavior: smooth ? 'smooth' : 'auto' });
+}
+
+// Where [start, end) of the textarea's value sits in its content box, measured
+// with an off-screen mirror div that wraps text exactly like the textarea.
+let textareaMirror = null;
+function measureTextareaRange(ta, start, end) {
+  if (!textareaMirror) {
+    textareaMirror = document.createElement('div');
+    textareaMirror.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(textareaMirror);
+  }
+  const cs = getComputedStyle(ta);
+  const m = textareaMirror.style;
+  ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'letterSpacing', 'lineHeight',
+    'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'tabSize', 'textIndent',
+    'wordSpacing', 'textTransform', 'whiteSpace', 'overflowWrap', 'wordBreak'].forEach((p) => { m[p] = cs[p]; });
+  m.position = 'absolute';
+  m.visibility = 'hidden';
+  m.top = '0';
+  m.left = '-99999px';
+  m.border = '0';
+  m.boxSizing = 'border-box';
+  m.width = ta.clientWidth + 'px'; // content + padding, excluding the scrollbar
+  const v = ta.value;
+  textareaMirror.textContent = v.slice(0, start);
+  const span = document.createElement('span');
+  span.textContent = v.slice(start, end);
+  textareaMirror.appendChild(span);
+  // Text after the match affects how its line wraps.
+  textareaMirror.appendChild(document.createTextNode(v.slice(end, end + 200)));
+  const mr = textareaMirror.getBoundingClientRect();
+  const r = span.getClientRects()[0] || span.getBoundingClientRect();
+  return { top: r.top - mr.top, left: r.left - mr.left, width: r.width, height: r.height };
+}
+
+function positionTextareaMarker() {
+  if (!textareaMarkerPos || searchHitsTarget !== 'text') {
+    editorSearchMarker.style.display = 'none';
+    return;
+  }
+  const ta = editorTextarea;
+  const p = textareaMarkerPos;
+  editorSearchMarker.style.display = 'block';
+  editorSearchMarker.style.top = (ta.offsetTop + ta.clientTop + p.top - ta.scrollTop) + 'px';
+  editorSearchMarker.style.left = (ta.offsetLeft + ta.clientLeft + p.left - ta.scrollLeft) + 'px';
+  editorSearchMarker.style.width = Math.max(p.width, 2) + 'px';
+  editorSearchMarker.style.height = p.height + 'px';
+}
+
+function focusCurrentHit(scroll = true) {
+  if (searchIndex < 0 || searchIndex >= searchHits.length) return;
+  const current = searchHits[searchIndex];
+
+  if (searchHitsTarget === 'preview') {
+    searchHits.forEach((m) => m.classList.remove('current'));
     current.classList.add('current');
-    current.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    if (scroll) current.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  } else if (searchHitsTarget === 'wysiwyg') {
+    if (HAS_CSS_HIGHLIGHTS) CSS.highlights.set('search-current', new Highlight(current));
+    if (scroll) scrollRectIntoCenter(editorWysiwyg, current.getBoundingClientRect());
+  } else {
+    const ta = editorTextarea;
+    // When navigating, put the textarea's selection on the hit (without
+    // stealing focus from the search box) so closing Find leaves the caret
+    // there. Background refreshes while typing must not move the caret.
+    if (scroll) ta.setSelectionRange(current.start, current.end);
+    textareaMarkerPos = measureTextareaRange(ta, current.start, current.end);
+    if (scroll) {
+      ta.scrollTop = Math.max(0, textareaMarkerPos.top + textareaMarkerPos.height / 2 - ta.clientHeight / 2);
+    }
+    positionTextareaMarker();
   }
 }
 
@@ -1348,6 +1491,18 @@ function prevHit() {
   updateSearchUI();
 }
 
+// Re-run the open search against the current surface (after typing in the
+// editor, switching Visual/Markdown, or entering/leaving edit mode).
+function refreshSearch(opts = { keepIndex: true, scroll: false }) {
+  if (isSearchOpen() && searchInput.value) highlightSearch(searchInput.value, opts);
+}
+
+function scheduleEditorSearchRefresh() {
+  if (!isSearchOpen() || !searchInput.value) return;
+  clearTimeout(editorSearchRefreshTimer);
+  editorSearchRefreshTimer = setTimeout(() => refreshSearch(), 200);
+}
+
 function openSearch() {
   if (previewEl.style.display === 'none') return;
   searchBar.style.display = 'flex';
@@ -1357,9 +1512,23 @@ function openSearch() {
 }
 
 function closeSearch() {
+  const target = searchHitsTarget;
+  const current = searchHits[searchIndex];
   searchBar.style.display = 'none';
+  clearTimeout(editorSearchRefreshTimer);
   clearSearchHighlights();
   updateSearchUI();
+  // In the editor, leave the caret on the hit we were looking at.
+  if (editorState.active && current) {
+    if (target === 'wysiwyg' && current.startContainer && editorWysiwyg.contains(current.startContainer)) {
+      editorWysiwyg.focus({ preventScroll: true });
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(current);
+    } else if (target === 'text') {
+      editorTextarea.focus({ preventScroll: true });
+    }
+  }
 }
 
 searchInput.addEventListener('input', () => highlightSearch(searchInput.value));
@@ -1370,6 +1539,8 @@ searchInput.addEventListener('keydown', (e) => {
     else nextHit();
   } else if (e.key === 'Escape') {
     e.preventDefault();
+    // Don't let the global Esc handler also close the editor.
+    e.stopPropagation();
     closeSearch();
   }
 });
@@ -1851,6 +2022,8 @@ const editorSaveBtn = $('#editor-save');
 const editorCloseBtn = $('#editor-close');
 const editorDirtyDot = $('#editor-dirty');
 const editorModeSwitch = $('#editor-mode-switch');
+const editorGutter = $('#editor-gutter');
+const editorGutterInner = $('#editor-gutter-inner');
 
 const editorState = { active: false, mode: 'text', dirty: false, fm: '', wysiwygRange: null };
 let editorSyncTimer = null;
@@ -1895,12 +2068,16 @@ async function renderTopPreview(md) {
   await resolveImages();
   await renderSvgBlocks();
   await renderMermaidBlocks();
-  if (searchBar.style.display !== 'none' && searchInput.value) {
-    highlightSearch(searchInput.value);
+  // In edit mode the preview is hidden and Find targets the editor instead.
+  if (!editorState.active && isSearchOpen() && searchInput.value) {
+    highlightSearch(searchInput.value, { scroll: false });
   }
 }
 
 function scheduleEditorSync() {
+  // Toolbar edits use setRangeText (no input event), so refresh these here too.
+  scheduleLineNumbers();
+  scheduleEditorSearchRefresh();
   clearTimeout(editorSyncTimer);
   editorSyncTimer = setTimeout(() => renderTopPreview(getEditorMarkdown()), 300);
 }
@@ -2092,6 +2269,7 @@ async function enterEditMode() {
   // Open straight into Visual so it reads like the document, editable in place.
   await setEditorMode('wysiwyg');
   setScrollFrac(editorWysiwyg, readFrac);
+  refreshSearch({ keepIndex: false, scroll: true });
 }
 
 function exitEditMode() {
@@ -2137,6 +2315,84 @@ async function setEditorMode(mode) {
     if (!restoreTextareaAnchor(anchor)) setScrollFrac(editorTextarea, scrollFrac);
   }
   editorModeSwitch.querySelectorAll('.mode-opt').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
+  renderLineNumbers();
+  refreshSearch();
+}
+
+// ---- Markdown-mode line numbers ----
+// Each logical line gets one gutter row whose height matches how tall that
+// line is once wrapped in the textarea, measured with an off-screen mirror.
+let gutterMirror = null;
+let gutterRaf = 0;
+let gutterCurrentLine = -1;
+
+function lineNumbersVisible() {
+  return editorState.active && editorState.mode === 'text';
+}
+
+function renderLineNumbers() {
+  gutterRaf = 0;
+  if (!lineNumbersVisible()) {
+    editorGutter.style.display = 'none';
+    return;
+  }
+  editorGutter.style.display = 'block';
+  const ta = editorTextarea;
+  const lines = ta.value.split('\n');
+  if (!gutterMirror) {
+    gutterMirror = document.createElement('div');
+    gutterMirror.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(gutterMirror);
+  }
+  const cs = getComputedStyle(ta);
+  const m = gutterMirror.style;
+  ['fontFamily', 'fontSize', 'fontWeight', 'letterSpacing', 'lineHeight', 'paddingLeft',
+    'paddingRight', 'tabSize', 'wordSpacing', 'whiteSpace', 'overflowWrap', 'wordBreak'].forEach((k) => { m[k] = cs[k]; });
+  m.position = 'absolute';
+  m.visibility = 'hidden';
+  m.top = '0';
+  m.left = '-99999px';
+  m.boxSizing = 'border-box';
+  m.width = ta.clientWidth + 'px';
+  gutterMirror.replaceChildren(...lines.map((l) => {
+    const d = document.createElement('div');
+    d.textContent = l || '​';
+    return d;
+  }));
+  const heights = Array.from(gutterMirror.children, (d) => d.getBoundingClientRect().height);
+  gutterMirror.replaceChildren();
+
+  const digits = String(lines.length).length;
+  editorGutter.style.width = `calc(${Math.max(digits, 2)}ch + 22px)`;
+  let html = '';
+  for (let i = 0; i < lines.length; i++) {
+    html += `<div style="height:${heights[i]}px">${i + 1}</div>`;
+  }
+  editorGutterInner.innerHTML = html;
+  gutterCurrentLine = -1;
+  syncGutterScroll();
+  updateGutterCurrentLine();
+}
+
+function scheduleLineNumbers() {
+  if (!gutterRaf) gutterRaf = requestAnimationFrame(renderLineNumbers);
+}
+
+function syncGutterScroll() {
+  editorGutterInner.style.transform = `translateY(${-editorTextarea.scrollTop}px)`;
+}
+
+function updateGutterCurrentLine() {
+  if (!lineNumbersVisible()) return;
+  const ta = editorTextarea;
+  let line = 0;
+  const v = ta.value;
+  for (let i = ta.selectionStart - 1; i >= 0; i--) if (v.charCodeAt(i) === 10) line++;
+  if (line === gutterCurrentLine) return;
+  const rows = editorGutterInner.children;
+  if (rows[gutterCurrentLine]) rows[gutterCurrentLine].classList.remove('current');
+  if (rows[line]) rows[line].classList.add('current');
+  gutterCurrentLine = line;
 }
 
 function setScrollFrac(el, frac) {
@@ -2504,6 +2760,14 @@ editorModeSwitch.addEventListener('click', (e) => {
 
 editorTextarea.addEventListener('input', () => { markEditorDirty(); scheduleEditorSync(); });
 editorWysiwyg.addEventListener('input', () => { markEditorDirty(); scheduleEditorSync(); });
+// Keep the Markdown-mode Find marker glued to its text while scrolling/resizing.
+editorTextarea.addEventListener('scroll', () => { positionTextareaMarker(); syncGutterScroll(); });
+// Re-measure wrapping when the editor width changes (window, sidebar, divider).
+new ResizeObserver(() => { if (lineNumbersVisible()) scheduleLineNumbers(); }).observe(editorTextarea);
+document.addEventListener('selectionchange', () => {
+  if (document.activeElement === editorTextarea) updateGutterCurrentLine();
+});
+window.addEventListener('resize', () => { if (searchHitsTarget === 'text') focusCurrentHit(false); });
 
 // Tab inserts two spaces in the textarea instead of leaving the field.
 editorTextarea.addEventListener('keydown', (e) => {
@@ -2511,6 +2775,7 @@ editorTextarea.addEventListener('keydown', (e) => {
     e.preventDefault();
     editorTextarea.setRangeText('  ', editorTextarea.selectionStart, editorTextarea.selectionEnd, 'end');
     markEditorDirty();
+    scheduleEditorSync();
   }
 });
 

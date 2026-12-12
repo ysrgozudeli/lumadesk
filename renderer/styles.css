@@ -751,6 +751,47 @@ body {
   flex: 1 1 auto;
   display: flex;
   min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+
+/* Markdown-mode line numbers (heights mirror the textarea's wrapped lines) */
+#editor-gutter {
+  display: none;
+  flex: 0 0 auto;
+  overflow: hidden;
+  padding: 12px 8px 12px 12px;
+  background: var(--bg-alt);
+  border-right: 1px solid var(--border);
+  color: var(--text-dim);
+  font-family: Consolas, 'SF Mono', Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  text-align: right;
+  user-select: none;
+  min-width: 3.5em;
+  box-sizing: border-box;
+}
+
+#editor-gutter-inner > div {
+  overflow: hidden;
+  line-height: 20.8px; /* textarea: 13px * 1.6, so the number sits on the first visual line */
+}
+
+#editor-gutter-inner > div.current {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* Current Find hit in Markdown mode (textareas can't hold <mark>) */
+#editor-search-marker {
+  display: none;
+  position: absolute;
+  pointer-events: none;
+  background: rgba(245, 158, 11, 0.4);
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.5);
+  border-radius: 2px;
+  z-index: 2;
 }
 
 #editor-textarea {
@@ -1656,6 +1697,21 @@ mark.search-hit {
   color: inherit;
   padding: 0;
   border-radius: 2px;
+}
+
+/* In edit mode, drop Find below the editor toolbar so it doesn't cover Save/Close */
+#preview-container.editing #search-bar {
+  top: calc(var(--toolbar-height) + 52px);
+}
+
+/* Find hits in the Visual editor (CSS Custom Highlight API — no DOM changes) */
+::highlight(search-hit) {
+  background-color: #fde68a;
+}
+
+::highlight(search-current) {
+  background-color: #f59e0b;
+  color: #1f2937;
 }
 
 mark.search-hit.current {
