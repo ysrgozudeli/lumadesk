@@ -1,6 +1,6 @@
 {
   "name": "lumadesk",
-  "version": "1.5.11",
+  "version": "1.5.12",
   "description": "Markdown preview and Word export desktop app",
   "author": "Maislog",
   "main": "main.js",
@@ -27,7 +27,10 @@
     },
     "fileAssociations": [
       {
-        "ext": ["md", "markdown"],
+        "ext": [
+          "md",
+          "markdown"
+        ],
         "name": "Markdown Document",
         "description": "Markdown Document",
         "mimeType": "text/markdown",
