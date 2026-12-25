@@ -28,7 +28,11 @@ function createWindow() {
     },
   });
 
+  rendererReady = false;
   mainWindow.loadFile('renderer/index.html');
+  // Any full navigation (to a web page or back) reloads the renderer; it says
+  // it's ready again via take-pending-open.
+  mainWindow.webContents.on('did-navigate', () => { rendererReady = false; });
 
   // target=_blank / window.open → OS browser (we don't spawn extra windows).
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -87,13 +91,79 @@ const shellUi = createAppShell({
   getUpdater: () => updater,
 });
 
-app.whenReady().then(() => {
-  shellUi.buildMenu();
-  createWindow();
-  updater = setupAutoUpdate({ app, dialog, shell, getWindow: () => mainWindow });
-});
+// ---- Files handed over by the OS ("Open with", double-click, drop on icon) ----
+// Windows/Linux pass the path on the command line; macOS sends an 'open-file'
+// event instead. A path waits in pendingOpenPath until the renderer is up and
+// asks for it (take-pending-open), or is pushed live if it already is.
+let pendingOpenPath = null;
+let rendererReady = false;
+
+function fileFromArgv(argv, cwd = process.cwd()) {
+  // Packaged: [exe, ...args]. Dev (`electron .`): [electron, '.', ...args].
+  const args = argv.slice(app.isPackaged ? 1 : 2);
+  for (const a of args) {
+    if (!a || a.startsWith('-')) continue; // Chromium/Electron switches
+    try {
+      const p = path.resolve(cwd, a);
+      if (fs.statSync(p).isFile()) return p;
+    } catch { /* not a path */ }
+  }
+  return null;
+}
+
+function requestOpen(filePath) {
+  if (!filePath) return;
+  pendingOpenPath = filePath;
+  if (!app.isReady()) return; // picked up once the window loads
+  if (!mainWindow || mainWindow.isDestroyed()) { createWindow(); return; }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.focus();
+  if (/^https?:/i.test(mainWindow.webContents.getURL())) {
+    // Showing a web page: go back to the app; it takes the pending file on load.
+    mainWindow.loadFile('renderer/index.html');
+  } else if (rendererReady) {
+    pendingOpenPath = null;
+    mainWindow.webContents.send('open-path', filePath);
+  }
+}
+
+if (!app.requestSingleInstanceLock()) {
+  // Another LumaDesk is running; it receives our argv via 'second-instance'.
+  app.quit();
+} else {
+  app.on('second-instance', (_e, argv, workingDirectory) => {
+    const file = fileFromArgv(argv, workingDirectory);
+    if (file) { requestOpen(file); return; }
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
+
+  // macOS: Finder "Open With" / double-click / drop on Dock icon. Can fire
+  // before 'ready' on a cold start, so it's registered up front.
+  app.on('open-file', (e, filePath) => {
+    e.preventDefault();
+    requestOpen(filePath);
+  });
+
+  pendingOpenPath = fileFromArgv(process.argv);
+
+  app.whenReady().then(() => {
+    shellUi.buildMenu();
+    createWindow();
+    updater = setupAutoUpdate({ app, dialog, shell, getWindow: () => mainWindow });
+  });
+}
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+
+ipcMain.handle('take-pending-open', () => {
+  rendererReady = true;
+  const p = pendingOpenPath;
+  pendingOpenPath = null;
+  return p;
+});
 
 // ---- IPC Handlers ----
 
@@ -123,8 +193,13 @@ ipcMain.handle('open-file', async () => {
     ],
   });
   if (result.canceled || result.filePaths.length === 0) return null;
+  return openSingle(result.filePaths[0]);
+});
 
-  const filePath = result.filePaths[0];
+// Open a given path in single-file mode (files handed over by the OS).
+ipcMain.handle('open-path', async (_event, filePath) => openSingle(filePath));
+
+async function openSingle(filePath) {
   try {
     const doc = await loadDocument(filePath);
     // Single-file mode: no folder tree, but still watch this file for
@@ -135,7 +210,7 @@ ipcMain.handle('open-file', async () => {
   } catch (err) {
     return { error: err.message };
   }
-});
+}
 
 // Paths we just wrote ourselves — used to suppress the watcher's own
 // 'file-changed' echo so saving from the in-app editor doesn't reload and

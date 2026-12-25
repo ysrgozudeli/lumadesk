@@ -3,6 +3,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('lumadesk', {
   openFolder: () => ipcRenderer.invoke('open-folder'),
   openFile: () => ipcRenderer.invoke('open-file'),
+  openPath: (filePath) => ipcRenderer.invoke('open-path', filePath),
+  takePendingOpen: () => ipcRenderer.invoke('take-pending-open'),
   readFile: (filePath) => ipcRenderer.invoke('read-file', filePath),
   writeFile: (filePath, content) => ipcRenderer.invoke('write-file', { path: filePath, content }),
   renderMarkdown: (markdown) => ipcRenderer.invoke('render-markdown', markdown),
@@ -23,4 +25,5 @@ contextBridge.exposeInMainWorld('lumadesk', {
   onFileChanged: (callback) => ipcRenderer.on('file-changed', (_e, filePath) => callback(filePath)),
   onMenuAction: (callback) => ipcRenderer.on('menu-action', (_e, action) => callback(action)),
   onTreeChanged: (callback) => ipcRenderer.on('tree-changed', (_e, tree) => callback(tree)),
+  onOpenPath: (callback) => ipcRenderer.on('open-path', (_e, filePath) => callback(filePath)),
 });

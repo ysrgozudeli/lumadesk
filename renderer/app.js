@@ -379,11 +379,32 @@ async function restoreAfterWeb() {
     updateBackButton();
   }
 }
-window.addEventListener('DOMContentLoaded', restoreAfterWeb);
+// On startup, a file handed over by the OS ("Open with", double-click) wins
+// over restoring the pre-web-page state.
+window.addEventListener('DOMContentLoaded', async () => {
+  let launchPath = null;
+  try { launchPath = await window.lumadesk.takePendingOpen(); } catch { /* ignore */ }
+  if (launchPath) {
+    try { localStorage.removeItem('lumadesk:return'); } catch { /* ignore */ }
+    await openPath(launchPath);
+  } else {
+    await restoreAfterWeb();
+  }
+});
 
 // ---- Open Single File ----
 async function openSingleFile() {
-  const result = await window.lumadesk.openFile();
+  await showSingleFile(await window.lumadesk.openFile());
+}
+
+async function openPath(filePath) {
+  await showSingleFile(await window.lumadesk.openPath(filePath));
+}
+
+// While running, the OS hands us another file (second launch / macOS open-file).
+window.lumadesk.onOpenPath((filePath) => { openPath(filePath); });
+
+async function showSingleFile(result) {
   if (!result) return;
   if (result.error) {
     statusText.textContent = `Error: ${result.error}`;
